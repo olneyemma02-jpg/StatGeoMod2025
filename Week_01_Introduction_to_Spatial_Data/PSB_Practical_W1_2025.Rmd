@@ -1,0 +1,136 @@
+---
+title: "Week 1 Practical"
+author: "Emma Olney"
+date: "`r Sys.Date()`"
+bibliography: "TestBibTex.bib"
+output:
+  bookdown::html_document2:
+    toc: true
+    toc_depth: 3
+---
+
+```{r installation, include=FALSE}
+install.packages(c("dplyr","ggplot2","knitr"))
+library(dplyr)
+library(ggplot2)
+library(knitr)
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+```
+
+# **Why Use `R` in Ecology**
+
+::: {.alert .alert-info}
+## Abstract
+
+The programming language R is widely used in many fields. We explored the extent of reported R use in the field of ecology using the Web of Science and text mining. We analyzed the frequencies of R packages reported in more than 60,000 peer-reviewed articles published in 30 ecology journals during a 10-yr period ending in 2017. The number of studies reported using R as their primary tool in data analysis increased linearly from 11.4% in 2008 to 58.0% in 2017. The top 10 packages reported were `lme4`, `vegan`, `nlme`, `ape`, `MuMIn`, `MASS`, `mgcv`, `ade4`, `multcomp`, and `car`. The increasing popularity of R has most likely furthered open science in ecological research because it can improve reproducibility of analyses and captures workflows when scripts and codes are included and shared. These findings may not be entirely unique to `R` because there are other programming languages used by ecologists, but they do strongly suggest that given the relatively high frequency of reported use of R, it is a significant component of contemporary analytics in the field of ecology.
+:::
+
+## Analysis
+### Analysis section - Load and explore the data.
+
+```{r load data}
+Articles_Use <- read.csv("./Data/Articles_Use.csv")
+head(Articles_Use) # Checking if import is ok
+names(Articles_Use) # Checking the names in the dataset
+str(Articles_Use) # Checking the class of variables
+```
+
+
+```{r analyze number of articles}
+sum(Articles_Use$Total_Number_Articles, na.rm = TRUE) # total number of research articles
+
+total_articles <- sum(Articles_Use$Total_Number_Articles, na.rm = TRUE) 
+
+average_articles <- mean(Articles_Use$Total_Number_Articles, na.rm = TRUE)
+
+minimum_articles <- min(Articles_Use$Total_Number_Articles, na.rm = TRUE)
+  
+maximum_articles <- max(Articles_Use$Total_Number_Articles, na.rm = TRUE)
+
+paste("average (mean) = ",average_articles,
+      "minimum (min) = ",minimum_articles,
+      "maximum (max) = ",maximum_articles,
+      "number of article")
+
+# Journal with the highest number of articles
+Top_Journal <- Articles_Use$Journal[(Articles_Use$Total_Number_Articles == max(Articles_Use$Total_Number_Articles, na.rm = TRUE))]
+
+Top_Journal 
+```
+
+```{r journal.ranking}
+# Table of journals ranked by IF
+
+sort(Articles_Use$IF_2017)
+
+journal_ranking <- Articles_Use[order(Articles_Use$IF_2017,decreasing = T),c("Journal","IF_2017","Total_Number_Articles")]
+
+
+knitr::kable(journal_ranking, caption = "Table caption")
+```
+
+The total number of research articles is `r total_articles`.
+
+:::{.alert .alert-success}
+
+**Summary**
+
+The total number of research articles evaluated by @lai2019evaluating is `r total_articles`. The average number of articles per journal is `r round(average_articles,2)` with a minimum of `r minimum_articles` and a maximum of `r maximum_articles`. The journal with the highest number of articles is `r Top_Journal` with `r maximum_articles` articles. Journals ranked by total number of articles are shown in (**Table \@ref(tab:journal.ranking)**).
+
+:::
+
+### Analysis section - Your First Analysis
+
+```{r analzying the data}
+MeanPercent2008_2017 <- read.csv("./Data/MeanPercent2008_2017.csv") #Load the CSV file
+head(MeanPercent2008_2017) # Checking if correct
+str(MeanPercent2008_2017) # Checking if correct
+
+#Pearson correlation between Year and % R Usage
+correlation_result <- cor.test(MeanPercent2008_2017$Year, # Var_1
+                                  MeanPercent2008_2017$Articles.Using.R) # Var_2
+correlation_result
+```
+```{r lm-plot,fig.cap="Percentage of research articles using R in the 30 main ecology journals  from 2008-2017."}
+#Fit linear model
+Model.1 <- lm(Articles.Using.R ~ Year, # The regression 
+                 data = MeanPercent2008_2017) # The data
+
+Model.1
+
+#Annual rate of increase (slope)
+annual_rate_increase <- coef(Model.1)[2] # Extract the annual rate of increase 
+annual_rate_increase
+
+#Visualize with scatterplot and fitted line
+plot(Articles.Using.R ~ Year, data = MeanPercent2008_2017)
+abline(Model.1,  # The linear model object
+       col = "red",  # The color of the line
+      lty = 2     # A dashed line type
+   )
+```
+
+
+:::{.alert .alert-success}
+
+**Summary**
+
+Here is my summary for the plot.
+(**Figure \@ref(fig:lm-plot)**)
+:::
+
+### Analysis section - Add a Figure from an Image File
+
+```{r Cit-plot,fig.cap="The citations of the most popular R packages."}
+knitr::include_graphics("./Data/PopularPackages.png") 
+```
+
+### Analysis section - Create a Table
+
+| **Package Short Name** | **Package Long Name** | **Package Citation** |
+|----------------|------------------|---------------------------------------|
+| `base` | R: A Language and Environment for Statistical Computing | "@BaseR"|

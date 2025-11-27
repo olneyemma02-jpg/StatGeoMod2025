@@ -1,0 +1,640 @@
+---
+title: "Hands-on Practical: Linear Regression"
+author: "Emma Olney"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    self_contained: yes
+    toc: true
+    toc_depth: 3
+
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, error = TRUE)
+# Suggested packages for this practical (ggplot2-only plotting)
+# install.packages(c("AED", "ggplot2", "GGally", "broom", "dplyr"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(broom)
+library(GGally)   # for ggpairs (ggplot2-based pairplot)
+# Let's read the data right way 
+Nereis <- read_table("Nereis.txt")
+```
+
+
+## Learning goals
+
+-   Distinguish correlation vs regression
+-   Build and interpret simple and multiple linear models
+-   Understand components, assumptions, diagnostics, and partial residuals
+-   Practice model simplification and reflect on uses & limitations
+
+## Timeline (2 hours)
+
+| **Time** | **Activity**. |
+|----------------------|-------------------------------------------------|
+| 0:00–0:20 | ggplot2 EDA: Cleveland (overall & by nutrient), box-plot, (ggpairs) |
+| 0:20–0:35 | Correlation vs regression; fit & plot simple LM |
+| 0:35–0:55 | Simple LM interpretation |
+| 0:55–1:15 | Multiple LM with factor; overlay lines |
+| 1:15–1:35 | ggplot2 diagnostics (residuals–fitted, QQ, scale–location) |
+| 1:35–1:55 | Partial residual plots (numeric + factor) |
+| 1:55–2:00 | Model simplification & limitations |
+
+## The data-set (5 min)
+
+The Nereis data-set is a classic example from marine benthic ecology, used to illustrate linear modelling approaches in R. It originates from experiments examining the role of the deposit-feeding polychaete *Hediste (Nereis) diversicolor* in nutrient generation in marine sediments.
+
+The data-set contains three variables:
+
+-   **`concentration`** – measured nutrient concentration (response variable).
+-   **`biomass`** – biomass of Nereis diversicolor (continuous predictor).
+-   **`nutrient`** – nutrient type (categorical factor with three levels: NH~4~-N, PO~4~-P, NO~3~-N).
+
+The experimental question was whether nutrient concentrations could be explained by the biomass of *Nereis diversicolor* and by nutrient type. It is widely used for teaching because it demonstrates how to build and interpret regression models that include both continuous and categorical predictors, while also highlighting issues such as heterogeneity of variance across groups.
+
+::: {.alert .alert-info}
+**Task: Load The data**
+
+*Step 1*: Load the Data set Read the data using the correct delimiter (here, tab-delimited):
+
+**Hint** you cloud use either the `read.table()`, `read_delim()`, or `read_table()` functions
+
+*Step 2*: Check Your Data Preview and summarise your data:
+
+**Hint**: To quickly explore your data, use `head()` to view the first few rows, `str()` to check the structure, and `summary()` to get an overview of each variable in the table.
+:::
+
+```{r}
+## Load the Dataset Read the data using the correct delimiter (here, tab-delimited): 
+nereis_data <- read_delim("Nereis.txt",
+                          delim = "\t",
+                          col_names = TRUE,
+                          na = c("", "NA")
+                          )
+Nereis
+
+## Check Your Data Preview and summarise your data:
+head(nereis_data)      # Shows the first few rows
+str(nereis_data)       # Shows the structure
+summary(nereis_data)   # Gives summary statistics
+
+
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Describe the Dataset?
+
+The numerical table is 45 x 3 in size, with column headers including "concentration" (minimum of 0.0500, max of 3.8250, mean of 1.2766), "biomass" (minimum of 0.0, maximum of 2.0, mean of 1.0), and "nutrient" (minimum of 1, maximum of 3, mean of 2).
+:::
+
+------------------------------------------------------------------------
+
+## Data exploration with ggplot2 (20 min)
+
+### Cleveland dotplot (overall)
+
+::: {.alert .alert-info}
+**Task: Cleveland dotplot**
+
+
+Recreate a Cleveland dotplot of concentration (each point = one observation). A **Cleveland dotplot** places a dot for each observation along a numerical scale, usually the x-axis, with the order of cases (observations) along the y-axis. It Helps detect outliers (extremely high or low points), and is useful for comparing variation across categories.
+
+**Hint**: create a row index and plot concentration vs index using `geom_point()` and `coord_flip()`.
+:::
+
+```{r}
+### Create a variable named obs that has the row number for a observation
+Nereis <- nereis_data |> mutate(obs = row_number())
+### Make the Cleveland dotplot
+plot0<- ggplot(Nereis, aes(x = obs, y = concentration )) +
+geom_point() +
+   coord_flip() +
+   labs(x = "Order of observations", y = "Concentration",
+        title = "Cleveland dotplot (ggplot2)") +
+   theme_bw()
+
+plot0
+```
+
+### Cleveland dotplot grouped by nutrient
+
+::: {.alert .alert-info}
+**Task: Cleveland dotplot grouped by **
+
+Group by nutrient (as factor), facet by nutrient, and use `geom_point()`.
+:::
+
+```{r}
+### Turn the variable nutrient into a factor
+Nereis <- Nereis |> mutate(nutrient=factor(nutrient))
+summary(Nereis)
+### Make the Cleveland dotplot
+ plot1<- ggplot(Nereis, aes(x = obs , y = concentration )) +
+   geom_point(aes(shape = nutrient)) +
+   coord_flip() +
+   facet_wrap(~ nutrient,
+              scales = "free_y") +
+   labs(x = "Order of observations", y = "Concentration",
+        title = "Cleveland dotplot by nutrient") +
+   theme_bw()
+ 
+ plot1
+```
+
+### Box-plot of concentration by nutrient
+
+::: {.alert .alert-info}
+**Task: Box-plot of concentration by nutrient**
+
+Make a box-plot for concentration by nutrient
+
+:::
+```{r}
+plot2 <- ggplot(Nereis, aes(x = nutrient, y = concentration )) +
+  geom_boxplot(width = 0.7) +
+  labs(x = "Nutrient", y = "Concentration",
+       title = "Boxplot of concentration by nutrient") +
+  theme_bw()
+
+plot2
+```
+
+### Pair-plot (ggplot2-based)
+
+::: {.alert .alert-info}
+**Task: Pair-plot**
+
+Use `GGally::ggpairs` (built on `ggplot2`) to visualize bivariate relations. This exploration focus on assessing possible heterogeneity among nutrients and presence/absence of outliers.
+
+:::
+
+```{r}
+GGally::ggpairs(
+plot4 <- Nereis |> select( concentration , #concentration
+                    biomass , #biomass
+                    nutrient ),#nutrient
+  mapping = aes(colour = nutrient),
+  columns = 1:3)
+
+plot4
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Do you see heterogeneity among nutrients?
+
+    [Yes, I believe I see some heterogeneity among the nutrients.]
+    
+2.  How you see (or don't) this?
+
+    [The concentration plot shows that nutrient three has the highest density, followed by nutrients 1 and 2. The correlation box is also helpful in showing that nutrients 1 and 2 have significant correlations to biomass.]
+    
+:::
+
+------------------------------------------------------------------------
+
+## Correlation vs Regression (15 min)
+
+::: {.alert .alert-info}
+**Task: Correlation vs Regression**
+
+Compute the correlation between `concentration` and `biomass`, then fit a simple linear model and overlay the regression line.
+
+:::
+```{r}
+### Compute the correlation
+cor(Nereis$concentration , #concentration,
+    Nereis$biomass , #biomass,
+    use = "complete.obs")
+
+### Simple regression fit:
+mod_simple <- lm(concentration ~ biomass,
+                 data = Nereis)
+summary(mod_simple)
+
+### Plot data + fitted line (ggplot2):
+ggplot(Nereis, aes(x = biomass,
+                   y = concentration)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = TRUE) +
+  labs(title = "Correlation vs Regression: line of best fit",
+       x = "Biomass", y = "Concentration") +
+  theme_bw()
+
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  What is the difference between the correlation and regression assessment of linkages between `concentration` and `biomass`.
+
+    [Correlation helped to show the direction (positive) of the concentration and biomass linkage, and the regression helped to show a significant relationship between the intercept and biomass (p=0.00031).?? (Not quite sure if I interpreted that correctly, haha.)]
+    
+    
+:::
+
+## Simple linear regression (20 min)
+
+::: {.alert .alert-info}
+**Task: Simple linear regression**
+
+Fit a model that represent ($\text{concentration} \sim \text{biomass}$) and extract the model coefficients and performance metrics.
+
+**Hint**: Use the `summary()` function from Base R or the `tidy()` function from the `broom` package to extract the model coefficients and performance metrics.
+:::
+
+```{r}
+
+### Build the simple regresion
+mod_simple <- lm( concentration ~ biomass , data = Nereis)
+
+### Extract the model coefficients
+summary(mod_simple)$coef
+
+### Extract the model performance metrics (R-sqr, adj-R-sqr, AIC, BIC, F-test)
+c(
+  r.squared = summary(mod_simple)$r.squared,
+  
+adj.r.squared = summary(mod_simple)$adj.r.squared,
+
+AIC = AIC(mod_simple),
+
+BIC = BIC(mod_simple),
+
+F.test = summary(mod_simple)$fstatistic["value"]
+)
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Interpret the intercept ($\beta_0$):
+
+    [1.0645 is the concentration when all biomass variables are zero.]
+    
+
+2.  Interpret the slope ($\beta_{\text{biomass}}$):
+
+    [The slope shows a slight positive trend.]
+    
+
+3.  Interpret the ($p$)-value of the coefficient:
+
+    [The 0.00031 shows a significant chance that the relationship is not due to random chance.]
+    
+
+4.  Interpret the ($p$)-value of the $F$-test:
+
+    [I am not quite sure of the difference between the f-stat p-value and the coefficient p-value, I will ask in class.]
+    
+
+5.  Interpret the ($R^2$): 
+
+    [The value is 0.02 of the variability can be exaplined by concentration.]
+:::
+
+------------------------------------------------------------------------
+
+## Multiple regression with a categorical predictor (20 min)
+
+::: {.alert .alert-info}
+**Task: Multiple regression with a categorical predictor**
+
+Expand your original model so that it includes `nutrient` as a co-variate: ($\text{concentration} \sim \text{biomass} + \text{nutrient}$), and extract the model coefficients and performance metrics.
+
+:::
+
+```{r}
+
+### Build the simple regresion
+mod_multi <- lm(concentration ~ biomass + nutrient, data = Nereis)
+
+### Get the summary of the model
+summary(mod_multi)
+
+### Extract the model coefficients
+summary(mod_multi)$coef
+
+### Extract the model performance metrics (R-sqr, adj-R-sqr, AIC, BIC, F-test)
+c(
+  r.squared = summary(mod_multi)$r.squared,
+  
+adj.r.squared = summary(mod_multi)$adj.r.squared,
+
+AIC = AIC(mod_multi),
+
+BIC = BIC(mod_multi),
+
+F.test = summary(mod_multi)$fstatistic["value"]
+)
+```
+
+::: {.alert .alert-info}
+**Task: Multiple regression with a categorical predictor**
+
+
+Visualize adjusted relationships (effect of biomass across nutrient levels):
+:::
+
+```{r}
+
+### Plot the relations between concentration and biomass coulring the points and relations by nutrient
+ggplot(Nereis,
+       aes(x = biomass, # the contionous covariate
+           y = concentration, # The resposne
+           colour = nutrient # The grouping variable
+           )) +
+  geom_point() +
+  geom_smooth(method = "lm ", se = FALSE) +
+  labs(title = "Multiple regression: concentration ~ biomass + nutrient",
+       x = "Biomass", y = "Concentration") +
+  theme_bw()
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Describe in text from what the coefficients of this multiple regression describe.
+
+    [It shows that nutrient 2 is significantly related to biomass]
+    
+    
+2.  What is the plot representing that the model specification is no stating?
+
+    [The model shows an interaction, even though the original model does not list an interaction, only average changes.]
+    
+:::
+
+## Assumptions & diagnostics in ggplot2 (20 min)
+
+::: {.alert .alert-info}
+**Task: Assumptions & diagnostics in ggplot2**
+
+Build ggplot2 versions of standard diagnostics using
+
+**Hint**: you can use the `broom::augment()` to add the `fitted`, `residuals`, `std.resid` to the data table.
+:::
+
+```{r}
+
+###Crate a Dataset with fitted values, residuals, and standarzied residuals
+aug <- Nereis|> mutate(.fitted = predict(mod_multi),## Add the fitted values to Nereis
+                    .resid = residuals(mod_multi),## Add the residuals to Nereis
+                    .std.resid= rstandard(mod_multi) ## Add the Standarized residuals to Nereis
+                    )
+
+### Residuals vs fitted
+plot5 <- ggplot(aug, aes(x = .fitted,
+                y = .resid)) +
+  geom_hline(yintercept = 0, linetype = 2) +
+  geom_point() +
+  labs(title = "Residuals vs Fitted", x = "Fitted values", y = "Residuals") +
+  theme_bw()
+
+plot5
+
+### Scale-Location (spread vs fitted): sqrt(|standardized residuals|)
+plot6 <- ggplot(aug, aes(x = .fitted,
+                y = sqrt(abs(.std.resid)))) +
+  geom_point() +
+  geom_smooth(se = FALSE) +
+  labs(title = "Scale-Location", x = "Fitted values",
+       y = expression(sqrt("|Standardized residuals|"))) +
+  theme_bw()
+
+plot6
+
+# QQ plot (ggplot2)
+qq <- augment(mod_multi,
+              data = Nereis) |>
+  mutate(theoretical = qqnorm(.std.resid, plot.it = FALSE)$x) |>
+  mutate(sample = sort(.std.resid))
+
+plot7 <- ggplot(qq, aes(x = theoretical,
+               y = sample)) +
+  geom_point() +
+  geom_abline(slope = 1, intercept = 0, linetype = 2) +
+  labs(title = "Normal Q–Q (standardized residuals)",
+       x = "Theoretical Quantiles", y = "Sample Quantiles") +
+  theme_bw()
+
+plot7
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Do you see non-linearity?, Why (Yes/No)?
+
+    [I believe so, since the outputted line was curved?]
+    
+    
+2.  Do you see heteroscedasticity?, Why (Yes/No)?
+
+    [I would guess no, since some residuals seem so far off from the predicted dotted line (weighing the line more), evne though the smoother seems fairly close to the predicted dotted line.]
+    
+    
+3.  Strong departures from normality?, Why (Yes/No)?
+
+    [The values seem to follow the dotted line fairly closely, but there are some deviations above the line at the low and high x-values.]
+:::
+
+------------------------------------------------------------------------
+
+## Partial residual plots in ggplot2 (20 min)
+
+::: {.alert .alert-info}
+**Task: Partial residual plots in ggplot2**
+
+Plot ($r^{(j)}$) vs ($x_j$) with a linear smooth to visualize the adjusted relationship ￼.
+
+**Concept**: for predictor ($x_i$), a partial residual is ($r_i^{(j)} = \hat{\varepsilon}_i + \hat{\beta}j x{ij}$).
+
+Below is a helper that returns a tibble for a given predictor:
+:::
+
+```{r}
+partial_residual_df <- function(mod, data, var){
+  stopifnot(var %in% colnames(model.matrix(mod)))
+  b <- coef(mod)[var]
+  aug <- augment(mod, data = data)
+  # For factors, var name in model.matrix includes level; handle numeric var first:
+  if(!is.numeric(data[[var]]) && var %in% names(data)){
+    stop("This simple helper expects a numeric predictor. For factors, see the next chunk.")
+  }
+  aug |>
+    mutate(
+      xj = data[[var]],
+      partial_resid = .resid + b * xj
+    )
+}
+```
+
+### Partial residual for a numeric predictor: biomass
+
+::: {.alert .alert-info}
+**Task: Partial residual for a numeric predictor: biomass**
+
+Estimate and plot the Partial residual for `biomass`.
+
+:::
+
+```{r}
+pr_biomass <- partial_residual_df( mod_multi , # Model
+                                   Nereis , #Dataset,
+                                   "biomass" #Continous variable
+                                  )
+
+
+
+ggplot(pr_biomass,
+       aes(x = xj, # xj,
+           y = partial_resid) #partial_resid
+           ) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(title = "Partial residual plot: biomass",
+       x = "Biomass",
+       y = expression(epsilon[i] + hat(beta)[biomass] %.% biomass[i])) +
+  theme_bw()
+```
+
+## Understanding model output (15 min)
+
+::: {.alert .alert-info}
+**Task: Understanding model output**
+
+Extract model coefficients and performance metrics from the `mod_multi` model.
+
+**Hint**: Use `broom::tidy()` and `broom::glance()` to structure the output for interpretation:
+:::
+
+```{r}
+
+
+
+### Build the simple regresion
+mod_multi <- lm(concentration ~ biomass + nutrient, data = Nereis)
+
+### Get the summary of the model
+summary(mod_multi)
+
+### Extract the model coefficients
+summary(mod_multi)$coef
+
+### Extract the model performance metrics (R-sqr, adj-R-sqr, AIC, BIC, F-test)
+c(
+  r.squared = summary(mod_multi)$r.squared,
+  
+adj.r.squared = summary(mod_multi)$adj.r.squared,
+
+AIC = AIC(mod_multi),
+
+BIC = BIC(mod_multi),
+
+F.test = summary(mod_multi)$fstatistic["value"]
+)
+
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Write a one line interpretation of the **Coefficients** (estimates, SEs, $t$-values, $p$-values)
+
+    [All of the estimates are positive except for nutrient 3, nutrient 1 has the lowest SE and nutrient 2 and 3 have the same SE,and Intercept and nutrient 2 have signficant p-values from their t-tests, suggesting that we can reject the null hypothesis for these two values.]
+    
+    
+2.  Write a one line interpretation of the **Goodness of fit**: $R^2$, Adjusted $R^2$, Residual SE
+
+    [The R2 explains around 41% of the variance shown in the model, and with the number of variables taken into account, this percentage drops to around 37% of explained variance; residual standard error was fairly high, indicating less confidence in the fit of the model to the predicted model.]
+    
+3.  Write a one line **Inference caveat**: validity hinges on assumptions (linearity, homoscedasticity, independence, normal errors)
+
+    [Since the model violated the assumptions of homoscedasticity, linearity, and normality, I would say that this model needs some revision for its results to be taken seriously.]
+    
+:::
+
+------------------------------------------------------------------------
+
+## Model simplification (15 min)
+
+::: {.alert .alert-info}
+**Task: Model simplification**
+
+Try backward elimination with AIC of a model with both single and interaction effects between `biomass` and `nutrient`.
+
+**Hint**: You can use the `step()` function to do forward, backward, or step-wise model selection - this is based on a likelihood test for the full model vs the model without a variable.
+:::
+
+```{r}
+
+### Build a model with biomass, nutrient, and its interaction as covariates
+mod_multi_full <- lm(concentration ~ biomass * nutrient,
+                     data = Nereis)
+### Print the summary
+summary(mod_multi_full)
+
+### Run a backward parameter selection process using the AIC criteria
+mod_step <- step(mod_multi_full,
+                 direction = "backward",
+                 trace = 0)
+#3# Print the summary
+summary(mod_step)
+
+### Extract model performance of the reduce model
+
+summary(mod_step)$coef
+
+### Extract the model performance metrics (R-sqr, adj-R-sqr, AIC, BIC, F-test)
+c(
+  r.squared = summary(mod_step)$r.squared,
+  
+adj.r.squared = summary(mod_step)$adj.r.squared,
+
+AIC = AIC(mod_step),
+
+BIC = BIC(mod_step),
+
+F.test = summary(mod_step)$fstatistic["value"]
+)
+
+```
+
+::: {.alert .alert-success}
+**Question**
+
+1.  Write a one line interpretation of the **Coefficients** (estimates, SEs, $t$-values, $p$-values)
+
+    [All of the estimates are positive except for nutrient 3, nutrient 1 has the lowest SE and nutrient 2 and 3 have the same SE,and Intercept and nutrient 2 have signficant p-values from their t-tests, suggesting that we can more likely reject the null hypothesis for these two values.]
+    
+    
+2.  Write a one line interpretation of the **Goodness of fit**: $R^2$, Adjusted $R^2$, Residual SE
+
+    [The R2 explains around 41% of the variance shown in the model, and with the number of variables taken into account, this percentage drops to around 37% of explained variance; residual standard error was fairly high, indicating less confidence in the fit of the model to the predicted model.]
+    
+1.  Compare coefficients and fit to `mod_multi`.
+
+    [All of the estimates were positive except for the interactions between nutrient 1 and nutrient 2 and nutrient 1 and nutrient 3, which were negative. The standard errors, particularly for nutrient 2 and 3, are a bit higher than the mod_multi. The p-values for the t test seem to be generally smaller than those of mod_multi, perhaps indicating a higher chance of rejecting the null hypothesis with this particular model. In terms of fit, the R2 explains around 60% of the variance of the model, which is higher than in mod_multi, and the adjusted R2 is still higher at 55% than in mod_multi. Residual standard error is a little lower than in mod_multi, but still relatively high considering the range of values in this model, again indicating that there is a lower fit of this model to the predicted model.]
+    
+2.  Discuss potential over fitting and parsimony.
+
+    [Since the R2 was fairly high in mod_step after removing one of the variables, it seems that this adjusted model was more parsimonious as well as successful at explaining variance compared to the "over-fitted" mod_multi model that contained extraneous parameters.]
+    
+:::
+
+------------------------------------------------------------------------
+
+## Uses & limitations (wrap-up, 10–15 min)
+
+*Remember*
+
+**Regression Analysis Strengths**: interpretability; hypothesis testing; prediction within scope. **Regression Analysis Limitations**: sensitive to assumption violations, collinearity; can miss nonlinear structure; independence often doubtful in ecology.
+
+

@@ -1,0 +1,492 @@
+---
+title: "Hands-on Practical: Generalised Additive Models (GAMs) with Bioluminescence"
+subtitle: "StatGeoMod2025 — 1.5-hour practical"
+author: "Emma Olney"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    self_contained: yes
+    toc: true
+    toc_depth: 3
+editor_options: 
+  chunk_output_type: console
+---
+
+## Setup
+
+```{r setup, echo=FALSE, message=FALSE}
+# Runing options
+knitr::opts_chunk$set(echo = TRUE,error=TRUE, message=FALSE)
+
+# Load required packages
+library(tidyverse)
+library(lme4)
+library(lmerTest)
+theme_set(theme_bw(base_size = 12))
+
+# Set seed for reproducible results
+set.seed(123)
+```
+
+## Part A – Loading and Exploring the Data (15 minutes)
+
+### Task A1: Load the Data
+
+**What you'll do**: Load the owl data and convert some variables to the right type for analysis.
+
+```{r A1-LoadData}
+# Load the data file - fill in the correct function name
+owls <- read_table(file = "Owls.txt")
+
+# Convert categorical variables to factors (R's way of handling categories)
+owls <- owls %>%
+  mutate(
+    FoodTreatment = factor(FoodTreatment),
+    SexParent = factor(SexParent),
+    Nest = factor(Nest)
+  )
+
+# Look at the structure of our data
+str(owls)
+
+# Count how many observations we have per nest
+owls %>%
+  count(Nest) %>%
+  arrange(desc(n)) %>%
+  print(n = 27)
+```
+
+**Questions to answer**:
+
+1. How many total observations do we have? 
+
+It has 599 observations.
+
+2. How many different nests? 
+
+There are 27 individual nests.
+
+3. Which nest has the most observations? 
+
+It appears that "Oleyes" has the highest number of observations.
+
+### Task A2: Transform the Response Variable
+
+**What you'll do**: Create a better version of our outcome variable for analysis.
+
+```{r A2-Transform}
+# Create log-transformed version (helps with normality)
+# We add 0.5 to handle any zero values
+owls <- owls %>%
+  mutate(logNeg = log(SiblingNegotiation + 0.5))
+
+# Check if this transformation helps make data more normal
+ggplot(owls, aes(x = logNeg)) + 
+  geom_histogram(bins = 30) +
+  labs(title = "Distribution of Log-Transformed Negotiation Calls")
+
+# QQ plot to check normality
+qqnorm(owls$logNeg)
+qqline(owls$logNeg)
+```
+
+**Questions to answer**:
+
+1. Does the histogram look approximately bell-shaped? 
+
+The histogram does not look bell-shaped, with there being a large column for zeroes in the data set and the rest looking quite random.
+
+2. In the QQ plot, do most points fall close to the line? 
+
+No, they do not fall very close to the line, as we can see a clear curve in the points as the theoretical quantile increases.
+
+### Task A3: Visualize the Nesting Structure
+
+**What you'll do**: See how different nests respond to arrival time.
+
+```{r A3-Visualize}
+# Plot showing relationship between arrival time and negotiation for each nest
+ggplot(owls, aes(x = ArrivalTime, y = logNeg, color = Nest)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "glm", se = FALSE) +
+  guides(color = "none") +  # Hide legend (too many nests)
+  labs(
+    x = "Arrival Time", 
+    y = "Log(Negotiation Calls)",
+    title = "Each colored line represents a different nest"
+  )
+```
+
+**Questions to answer**:
+
+1. Do all nests show similar slopes (parallel lines)? 
+
+No, all nests do not show similar parallel lines, with some crossing each other in totally different directions.
+
+2. Do some nests have consistently higher negotiation levels than others?
+
+Yes, some nests clearly have higher y-values, or negotiation levels, than others.
+
+3. What does this suggest about treating all observations as independent? 
+
+This suggests that we cannot assume that all nests are independent (some seem to be affected by negotiation levels differently), so we must tweak our model accordingly.
+
+## Part B – Why We Need Mixed Models (20 minutes)
+
+### Task B1: The Wrong Way - Ignoring Nesting
+
+**What you'll do**: See what happens if we ignore the fact that observations come from different nests.
+
+```{r B1-IgnoreNesting}
+# Fit a regular linear model that ignores nesting
+simple_model <- lm(logNeg ~ ArrivalTime + FoodTreatment + SexParent + SiblingNegotiation + BroodSize, 
+                   data = owls)
+
+summary(simple_model)
+```
+
+**Question to answer**:
+
+1. What is the coefficient for ArrivalTime? 
+
+-0.002679 is the coefficient for ArrivalTime.
+
+### Task B2: Another Wrong Way - Separate Analysis for Each Nest
+
+**What you'll do**: Fit separate models for each nest, then try to combine results.
+
+```{r B2-SeparateModels}
+# Fit separate regression for each nest
+nest_results <- owls %>%
+  group_by(Nest) %>%
+  do({
+    # Fit model for this nest only
+    model <- lm(logNeg ~ ArrivalTime, data = .)
+    
+    # Extract key information
+    data.frame(
+      slope = coef(model)["ArrivalTime"],
+      intercept = coef(model)["(Intercept)"],
+      n_obs = nrow(.)
+    )
+  }) %>%
+  ungroup()
+
+# Look at the results
+print(nest_results, n = 15)
+
+# Now try to relate slopes to food treatment
+# First, get treatment for each nest
+nest_treatments <- owls %>%
+  distinct(Nest, FoodTreatment)
+
+# Combine with our slope results
+combined_results <- nest_results %>%
+  left_join(nest_treatments, by = "Nest")
+
+# Test if slopes differ by treatment
+slope_model <- lm(slope ~ FoodTreatment, data = combined_results)
+summary(slope_model)
+```
+
+**Questions to answer**:
+
+1. Do all nests have the same number of observations? 
+
+No, not all nests have the same number of observations. They range quite a bit.
+
+2. Why might this be a problem when trying to compare slopes? 
+
+I wonder if perhaps this would result in differently-weighed slopes on the graph?
+
+3. What information are we throwing away by doing separate analyses?
+
+I believe this method negates the fact that the specific nest has its own effect on the relationships at hand.
+
+## Part C – Mixed Effects Models: The Right Way (25 minutes)
+
+### Task C1: Random Intercept Model
+
+**What you'll do**: Fit a mixed model that allows each nest to have its own baseline level.
+
+```{r C1-RandomIntercept}
+# Fit mixed model with random intercepts for each nest
+# (1 | Nest) means "let each nest have its own intercept"
+model_ri <- lmer(logNeg ~ ArrivalTime + FoodTreatment + SexParent + BroodSize + 
+                   (1 | Nest),
+                 data = owls, 
+                 REML = TRUE)
+
+summary(model_ri)
+```
+
+**Questions to answer**:
+
+1. What is the fixed effect coefficient for ArrivalTime? 
+
+It is -0.14723.
+
+2. What is the variance between nests? 
+
+It is 0.2181.
+
+3. What is the residual variance? 
+
+It is 1.3113.
+
+### Task C2: Random Intercept + Slope Model
+
+**What you'll do**: Allow each nest to have both its own baseline AND its own response to arrival time.
+
+```{r C2-RandomSlope}
+# Fit mixed model with random intercepts AND slopes
+# (1 + ArrivalTime | Nest) means "let each nest have its own intercept AND slope for ArrivalTime"
+model_ris <- lmer(logNeg ~ ArrivalTime + FoodTreatment + SexParent + BroodSize + 
+                    (1 + ArrivalTime | Nest),
+                  data = owls, 
+                  REML = TRUE)
+
+summary(model_ris)
+```
+
+**Questions to answer**:
+
+1. What is the correlation between random intercepts and slopes? 
+
+It seems that the correlation is -0.99.
+
+2. Is this correlation positive or negative?
+
+The correlation is negative.
+
+3. What does this correlation mean biologically?
+
+I assume this means that greater arrival time negatively impacts log negotiation with siblings values.
+
+### Task C3: Compare the Two Models
+
+**What you'll do**: Statistically test which model fits better.
+
+```{r C3-CompareModels}
+# Compare the two models
+anova(model_ri, model_ris)
+```
+
+**Questions to answer**:
+
+1. What is the p-value for the comparison? 
+
+It is 0.002917.
+
+2. Which model is significantly better?
+
+Model_Ris is significantly better than Model_Ri.
+
+3. Should we use random slopes or just random intercepts? 
+
+It seems that Model_Ris, which includes both intercepts and slopes, was more effective because it had a lower AIC level and significant p-value, so I believe this means we ideally want both in our model.
+
+## Part D – Understanding What Mixed Models Do (15 minutes)
+
+### Task D1: Calculate Intraclass Correlation (ICC)
+
+**What you'll do**: Find out how much observations within the same nest resemble each other.
+
+```{r D1-ICC}
+# Extract variance components of the mixed model model
+variance_components <- as.data.frame(VarCorr(model_ris))
+
+# Get between-NEST variance
+between_nest_var <- sum(variance_components$vcov[variance_components$grp == "Nest"])
+
+# Get within-nest variance  of the mixed model mode
+within_nest_var <- sigma(model_ris)^2
+
+# Calculate ICC (Intraclass Correlation Coefficient)
+icc <- between_nest_var / (between_nest_var + within_nest_var)
+
+cat("ICC =", round(icc, 3),
+"\nThis means", round(icc * 100, 1), "% of variation is between nests")
+```
+
+**Questions to answer**:
+
+1. What is the ICC value? 
+
+The ICC value is 0.143.
+
+2. What percentage of variation is between nests? 
+
+This means that 14.3% of the variation is between the nests.
+
+3. Is this a high or low level of clustering? 
+
+This is not a high level of clustering—there may be higher levels of within-nest differences, instead.
+
+### Task D2: Visualize Model Predictions
+
+**What you'll do**: See how the model makes predictions for population vs individual nests.
+
+```{r D2-Predictions}
+# Create data for predictions
+pred_data <- data.frame(
+  ArrivalTime = seq(min(owls$ArrivalTime), max(owls$ArrivalTime), length.out = 100),
+  FoodTreatment = factor("Satiated", levels = levels(owls$FoodTreatment)),
+  SexParent = factor("Female", levels = levels(owls$SexParent)),
+  BroodSize = median(owls$BroodSize)
+)
+
+# Population-level prediction (ignoring random effects)
+pred_data$population_fit <- predict(model_ris, newdata = pred_data, re.form = NA)
+
+# Create nest-specific predictions
+# Create the data frame first
+nest_data <- owls |>
+  distinct(Nest) |>
+  slice_head(n = 10) |>
+  crossing(pred_data)
+
+# Then add predictions
+nest_predictions <- nest_data |>
+  mutate(nest_fit = predict(model_ris, newdata = nest_data, re.form = ~ (1 + ArrivalTime | Nest)))
+
+# Plot
+ggplot() +
+  geom_point(data = owls, aes(ArrivalTime, logNeg), alpha = 0.3) +
+  geom_line(data = nest_predictions, 
+            aes(ArrivalTime, nest_fit, group = Nest), 
+            alpha = 0.5, color = "blue") +
+  geom_line(data = pred_data, 
+            aes(ArrivalTime, population_fit), 
+            size = 2, color = "red") +
+  labs(
+    title = "Blue lines = individual nests, Red line = population average",
+    x = "Arrival Time",
+    y = "Log(Negotiation Calls)"
+  )
+```
+
+**Questions to answer**:
+
+1. Do the blue lines (individual nests) vary around the red line (population average)? 
+
+Yes, one may see that the blue lines vary around the red line average, with some having steeper or less steep slopes than average.
+
+2. Where is the variation between nests greatest - at early or late arrival times? 
+
+The variation seems to be higher (i.e. more differences in logNeg between blue and red lines) toward later arrival times.
+
+## Part E – Model Checking (15 minutes)
+
+### Task E1: Check Model Assumptions
+
+**What you'll do**: Make sure our model is reasonable by checking the residuals.
+
+```{r E1-Diagnostics}
+# Choose our final model (let's assume random slopes was better)
+final_model <- model_ris
+
+# Get standardized residuals
+residuals <- resid(final_model, type = "pearson")
+
+# 1. Residuals vs fitted values
+fitted_values <- fitted(final_model)
+ggplot(data.frame(fitted = fitted_values, resid = residuals), 
+       aes(fitted, resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, color = "red") +
+  labs(title = "Residuals vs Fitted - should be random scatter around 0")
+
+# 2. Check normality of residuals
+qqnorm(residuals, main = "Q-Q Plot - points should follow the line")
+qqline(residuals)
+
+# 3. Check residuals by nest
+data.frame(Nest = owls$Nest, residuals = residuals) %>%
+  ggplot(aes(Nest, residuals)) +
+  geom_boxplot() +
+  coord_flip() +
+  labs(title = "Residuals by nest - should be centered around 0")
+```
+
+**Questions to answer**:
+
+1. In the residuals vs fitted plot, do you see any clear patterns? 
+
+Yes, it doesn't seem to be randomly scattered around zero. In fact, most of the points form diagonal negative lines as the x-axis increases.
+
+2. In the QQ plot, do the residuals appear normally distributed? 
+
+They seem to be fairly normally distributed, given that the observations follow the line well and only have many values above and below the line at the high and low x-values.
+
+3. Are there any nests with unusual residual patterns? 
+
+Nest Forel has only a tiny boxplot, making it clearly stand out from the others. Nest Lully is also striking to me in that it has many more outliers than the other nests, but only a small box, perhaps indicating higher variability.
+
+### Task E2: Look at Random Effects
+
+**What you'll do**: See which nests are unusual.
+
+```{r E2-RandomEffects}
+# Extract random effects (how each nest differs from average)
+random_effects <- ranef(final_model)
+print(random_effects)
+
+# Look at first few
+head(random_effects$Nest)
+
+# Make a caterpillar plot of random intercepts
+re_data <- as.data.frame(random_effects$Nest) %>%
+  mutate(Nest = rownames(.)) %>%
+  rename(random_intercept = "(Intercept)")
+
+ggplot(re_data, aes(y = reorder(Nest, random_intercept), x = random_intercept)) +
+  geom_point() +
+  labs(
+    title = "Random intercepts - how much each nest differs from average",
+    x = "Random intercept (higher = more negotiation)",
+    y = "Nest"
+  )
+```
+
+**Questions to answer**:
+
+1. Which nest has the highest random intercept? 
+
+Bochet has the highest random intercept.
+
+2. Which nest has the lowest random intercept? 
+
+Etrabloz has the lowest random intercept.
+
+3. What does a positive random intercept mean? 
+
+I believe this would indicate higher negotiation than average for a particular nest.
+
+## Summary Questions
+
+**Answer these questions based on your analysis**:
+
+1. Why can't we treat all observations as independent in this dataset?  
+
+Since we know that there are baseline variables to consider such as Nest, we cannot assume that each of the response variables within the groups are not being impacted by the nest random effect.
+
+2. What's the main advantage of mixed models over separate analyses for each nest?  
+
+Separate analyses do not take into account non-independence, while mixed models can handle non-independence without sacrificing any of the data.
+
+3. What does the random intercept capture in our model?  
+   
+The response of the owls of each nest according to the predictors.
+
+4. What does the random slope capture in our model?  
+
+This captures the response of the owls according to arrival time, with higher slopes indicating greater response at earlier times, and vice versa.
+
+5. Based on your model, does arrival time significantly affect sibling negotiation?  
+
+Yes, I believe the model shows that arrival time significantly affects sibling negotiation, given its correlation of -0.99 and a p-value of 0.000868.
+
+6. Do you think the mixed model approach was necessary for this dataset? Why?  
+
+Yes, I believe the mixed model approach was necessary because we cannot assume independence with nested structures like what we see in the owl nest data. Instead, we are able to account for this non-independence and still use the data directly, which offers a stronger and more flexible model for this dataset.
